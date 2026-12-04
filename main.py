@@ -14,6 +14,7 @@ import re
 from datetime import date
 from pathlib import Path
 from datetime import datetime
+from calendar import monthrange
 
 #FDA product codes map
 # Cranial Product Codes: GWO, GXN, GXR
@@ -33,10 +34,14 @@ product_codes = 'product_code:GWO+product_code:GXN+product_code:GXR+product_code
         Dictionary of results
 """
 def query_MAUDE(month: int, year:int) -> dict:
+
+    # Define date range for the requested month
+    date_range = f"date_received:[{year}{month:02d}01 TO {year}{month:02d}{monthrange(year,month)[1]:02d}]"
+    
     # openFDA device endpoint: device 510(k) clearances
     BASE_URL = "https://api.fda.gov/device/event.json"
 
-    query = 'search=' + product_codes + '&limit=100'
+    query = 'search=' + date_range + product_codes + '&limit=100'
 
     url = f"{BASE_URL}?{query}"
 
@@ -51,16 +56,32 @@ def query_MAUDE(month: int, year:int) -> dict:
 
     # Add items to output dictionary
     for i, item in enumerate(data.get("results", [])):
+
+        # Create a list of all the devices involved in the event
+        devices = item.get("device, []")
+
+        # Extract and combine product codes
+        product_code = ", ".join(
+            device.get("device_report_product_code", "")
+            for device in devices
+            if device.get("device_report_product_code")
+        )     
+
+        # Extract and combine brand names
+        brand_name = ", ".join(
+            device.get("brand_name", "")
+            for device in devices
+            if device.get("brand_name")
+        )   
+
         output_dict[i] = {
-            "Database": "FDA 510k",
-            "Device Name": item.get("device_name"),
-            "K Number": item.get("k_number"),
-            "Applicant": item.get("applicant")
+            "Product Code": product_code,
+            "Database": "FDA MAUDE",
+            "Manufacturer": item.get("manufacturer_name"),
+            "Brand Name": brand_name,
+            "Date FDA Received": item.get("date_received"),
+            "Event Description" :item.get("mdr_text.text")
         }
-        # print("Device Name:", item.get("device_name"))
-        # print("K Number:", item.get("k_number"))
-        # print("Applicant:", item.get("applicant"))
-        # print("-" * 40)
     return output_dict
 
 
@@ -73,13 +94,16 @@ def query_MAUDE(month: int, year:int) -> dict:
     Returns:
         Nested dictionary containing search results
 """
-def query_recall(anatomy: str) -> dict:
+def query_recall(month:int, year:int) -> dict:
     # openFDA device endpoint: device recalls
-    BASE_URL = "https://api.fda.gov/device/enforcement.json"
+    BASE_URL = "https://api.fda.gov/device/recall.json"
+
+     # Define date range for the requested month
+    date_range = f"recall_initiation_date:[{year}{month:02d}01 TO {year}{month:02d}{monthrange(year,month)[1]:02d}]"
 
 
     # Search term; searches for all product codes in the list
-    query = 'search=' + product_codes + '&limit=100'
+    query = 'search=' + date_range + product_codes + '&limit=100'
 
     url = f"{BASE_URL}?{query}"
 
@@ -95,10 +119,17 @@ def query_recall(anatomy: str) -> dict:
     # Add items to output dictionary
     for i, item in enumerate(data.get("results", [])):
         output_dict[i] = {
+            "Product Code": item.get("product_code"),
             "Database": "FDA Recall",
-            "Device Name": item.get("device_name"),
-            "K Number": item.get("k_number"),
-            "Applicant": item.get("applicant")
+            # Date the manufacturer began notifying the public
+            "Event Date": item.get("event_date_initiated"),
+            "Manufacturer": item.get("recalling_firm"),
+            "Brand Name": item.get("product_description"),
+            "PMA/PMN Number": item.get("k_numbers"),
+            # Date on which the recall record was created in the FDA database.
+            "Date FDA Received": item.get("event_date_created"), 
+            "Manufacturer Reason to Recall": item.get("reason_for_recall"),
+            "FDA Determined Cause": item.get("root_cause_description")
         }
 
     return output_dict
@@ -186,6 +217,7 @@ def write_to_excel(results: dict, output_path: str, month: int, year: int) -> No
 
     # Save output to file
     output_file.save(output_path)
+    print(f"\nExcel file successfully saved to: {output_path.resolve()}")
           
 
 
@@ -258,6 +290,9 @@ def main() -> None:
 
     print("\nWriting data to output folder....")
 
+    write_to_excel(MAUDE_results, MAUDE_output_path, month, year)
+    write_to_excel(recall_results, recall_output_path, month, year)
+
     # # Create new workbook (overwrites existing file)
     # MAUDE_output_file = Workbook()
     # recall_output_file = Workbook()
@@ -308,7 +343,7 @@ def main() -> None:
 
     # Will need to update to write EUDAMED data to output file
     
-    print(f"\nExcel file successfully saved to: {output_path.resolve()}")
+    # print(f"\nExcel file successfully saved to: {output_path.resolve()}")
 
 
 
